@@ -115,8 +115,14 @@
         <button id="textSizeDownBtn" onclick="scaleSelectedText(0.85)" class="action-btn bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700 shadow-sm" title="Decrease component text label size">
           <span>🔤</span> Text -
         </button>
-        <button id="rotateBtn" onclick="rotateSelected()" class="action-btn bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700 shadow-sm" title="Rotate component 90 degrees">
+        <button id="rotateBtn" onclick="rotateSelected(90)" class="action-btn bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700 shadow-sm" title="Rotate component 90 degrees">
           <span>🔄</span> Rotate 90°
+        </button>
+        <button id="flipHBtn" onclick="flipSelected('x')" class="action-btn bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700 shadow-sm" title="Flip component horizontally">
+          <span>⇆</span> Flip H
+        </button>
+        <button id="flipVBtn" onclick="flipSelected('y')" class="action-btn bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700 shadow-sm" title="Flip component vertically">
+          <span>⇅</span> Flip V
         </button>
         <button id="deleteBtn" onclick="deleteSelected()" class="action-btn bg-red-600/20 text-red-400 border border-red-500/30 hover:bg-red-600/30 shadow-sm" title="Delete selected item">
           <span>❌</span> Delete
@@ -145,21 +151,25 @@
           </button>
         </div>
 
-        <button onclick="toggleSnapGrid()" id="snapToggleBtn" class="action-btn bg-blue-600/20 text-blue-400 border border-blue-500/30 hover:bg-blue-600/30 shadow-sm">
-          <span>🧲</span> Snap: ON (20px)
-        </button>
+        <select onchange="setSnapGridSize(this.value)" id="snapGridSelect" class="action-btn bg-blue-600/20 text-blue-400 border border-blue-500/30 hover:bg-blue-600/30 shadow-sm" title="Select grid snapping resolution">
+          <option value="0" class="bg-slate-900 text-slate-200">🔓 Snap: OFF</option>
+          <option value="5" class="bg-slate-900 text-slate-200">🧲 Snap: 5px</option>
+          <option value="10" class="bg-slate-900 text-slate-200">🧲 Snap: 10px</option>
+          <option value="20" selected class="bg-slate-900 text-slate-200">🧲 Snap: 20px</option>
+          <option value="40" class="bg-slate-900 text-slate-200">🧲 Snap: 40px</option>
+        </select>
         <button onclick="toggleAnimations()" id="animToggleBtn" class="action-btn bg-slate-800 text-blue-400 border border-blue-500/30 hover:bg-slate-700 shadow-sm">
           <span>⚡</span> Anim: ACTIVE
         </button>
         <div class="h-6 w-px bg-slate-700 mx-0.5"></div>
-        <button onclick="toggleOutlinerCollapse()" id="toggleOutlinerBtn" class="action-btn bg-slate-800 text-sky-400 border border-slate-700 hover:bg-slate-700 shadow-sm" title="Toggle Component Outliner & Layer Manager">
-          <span>📋</span> Layers <span id="outlinerLayerCountBadge" class="ml-1 px-1.5 py-0.2 bg-sky-500/20 text-sky-300 rounded-full text-[10px] font-mono">0</span>
-        </button>
         <button onclick="openImportModal()" class="action-btn bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 hover:text-white shadow-sm" title="Import SVG or JSX snippet into the CAD canvas">
           <span>📥</span> Import JSX / SVG
         </button>
         <button onclick="clearSandbox()" class="action-btn bg-slate-800 text-slate-400 border border-slate-700 hover:bg-slate-700 hover:text-slate-200 shadow-sm">
           <span>🗑️</span> Clear
+        </button>
+        <button id="saveSchematicBtn" disabled onclick="saveCurrentSchematicInPlace()" class="action-btn bg-emerald-600/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-600/30 shadow-sm font-bold opacity-40 cursor-not-allowed" title="Save schematic changes to browser storage without leaving the builder">
+          <span>💾</span> Save
         </button>
         <button onclick="openExportModal()" class="action-btn bg-blue-600 text-white hover:bg-blue-500 shadow font-bold" title="Export as clean SVG or ready-to-paste JSX for CDUSchematic components">
           <span>💾</span> Export JSX / SVG
@@ -722,6 +732,19 @@
 
     // Initialize component catalog grid dynamically on page load
     
+    function saveCurrentSchematicInPlace() {
+      if (window.saveCustomSchematicToStorage) {
+        window.saveCustomSchematicToStorage(window.activeSchematicLayout || '30kw');
+      }
+      if (window.clearSchematicDirty) {
+        window.clearSchematicDirty();
+      }
+      const badge = document.getElementById('unsavedChangesBadge');
+      if (badge) badge.classList.add('hidden');
+      if (window.showToast) window.showToast('Schematic saved!');
+    }
+    window.saveCurrentSchematicInPlace = saveCurrentSchematicInPlace;
+
     // Fancy HUD Save Confirmation Modal Handlers
     function openSavePromptModal() {
       const modal = document.getElementById('saveConfirmModal');
@@ -801,9 +824,25 @@
         const badge = document.getElementById('activeSchematicHeaderBadge');
         if (badge) badge.innerText = targetSchematic.toUpperCase();
 
-        // Attempt to load custom schematic from localStorage; fallback to standard preset
+        // Attempt to load live SVG snapshot if launched from HUD Edit button
         let customLoaded = false;
-        if (window.loadCustomSchematicFromStorage) {
+        if (urlParams.get('fromLive') === '1') {
+          try {
+            const liveSvg = localStorage.getItem('commissioner_builder_live_svg');
+            if (liveSvg) {
+              const doc = new DOMParser().parseFromString(liveSvg, 'image/svg+xml');
+              const pipesEl = doc.getElementById('schematic-pipes');
+              const compEl = doc.getElementById('schematic-components');
+              const pipesTarget = document.getElementById('sandboxPipesContainer');
+              const itemsTarget = document.getElementById('sandboxItemsContainer');
+              if (pipesEl && pipesTarget) pipesTarget.innerHTML = pipesEl.innerHTML;
+              if (compEl && itemsTarget) itemsTarget.innerHTML = compEl.innerHTML;
+              if (pipesEl || compEl) customLoaded = true;
+            }
+          } catch (e) { console.warn('Live SVG import failed:', e); }
+        }
+        // Fallback: load custom schematic from localStorage or standard preset
+        if (!customLoaded && window.loadCustomSchematicFromStorage) {
           customLoaded = window.loadCustomSchematicFromStorage(targetSchematic);
         }
         if (!customLoaded && window.loadPresetSchematic) {

@@ -40,6 +40,26 @@
     generateExportCode();
   }
 
+  function convertInlineStylesToJsx(html) {
+    return html
+      .replace(/data-type="([^"]*)"/g, 'data-component-type="$1"')
+      .replace(/style="([^"]*)"/g, (_, styleStr) => {
+      const pairs = styleStr
+        .split(';')
+        .map(s => s.trim())
+        .filter(Boolean)
+        .map(pair => {
+          const idx = pair.indexOf(':');
+          if (idx === -1) return null;
+          const prop = pair.slice(0, idx).trim().replace(/-([a-z])/g, (__, c) => c.toUpperCase());
+          const val = pair.slice(idx + 1).trim().replace(/'/g, "\\'");
+          return `${prop}: '${val}'`;
+        })
+        .filter(Boolean);
+      return pairs.length ? `style={{ ${pairs.join(', ')} }}` : '';
+    });
+  }
+
   function generateExportCode() {
     const presetSelect = document.getElementById('exportTargetPreset');
     const preset = presetSelect ? presetSelect.value : 'generic';
@@ -71,19 +91,19 @@
 
     const fullJsxComponent = `import React from 'react';
 
-const ${componentName} = ({ data, profile, isFlowing, pumpSpeed, themeColorMaps }) => {
+const ${componentName} = ({ data, profile, isFlowing, pumpSpeed, themeColorMaps, activeAlarms = {}, activePoint = null }) => {
     const { coldColor, hotColor, primaryPipeColor, secondaryPipeColor, hexColor, pumpColor, tankColor, flowMeterColor, valveColor } = themeColorMaps;
 
     return (
         <svg viewBox="0 0 ${currentCanvasWidth} ${currentCanvasHeight}" className="cdu-svg">
             {/* --- PIPES & FLUID FLOW LOOPS --- */}
             <g id="schematic-pipes">
-${indentCode(convertSvgToJsx(pipesHtml), 16)}
+${indentCode(convertInlineStylesToJsx(convertSvgToJsx(pipesHtml)), 16)}
             </g>
 
             {/* --- CDU COMPONENTS & SENSORS --- */}
             <g id="schematic-components">
-${indentCode(convertSvgToJsx(itemsHtml), 16)}
+${indentCode(convertInlineStylesToJsx(convertSvgToJsx(itemsHtml)), 16)}
             </g>
         </svg>
     );
@@ -115,8 +135,24 @@ export default ${componentName};
   }
 
   function indentCode(codeStr, spaces) {
-    const padding = ' '.repeat(spaces);
-    return codeStr.split('\n').map(line => line.trim() ? padding + line : line).join('\n');
+    const formatted = codeStr
+      .replace(/>\s+</g, '>\n<')
+      .split('\n')
+      .map(l => l.trim())
+      .filter(Boolean);
+
+    let depth = 0;
+    const out = [];
+    for (const line of formatted) {
+      if (/^<\//.test(line)) {
+        depth = Math.max(0, depth - 1);
+      }
+      out.push(' '.repeat(spaces + depth * 2) + line);
+      if (/^<[^/!?][^>]*[^/]>$/.test(line) && !/<\/[^>]+>$/.test(line)) {
+        depth += 1;
+      }
+    }
+    return out.join('\n');
   }
 
   function copyExportCode() {

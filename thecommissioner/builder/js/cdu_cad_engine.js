@@ -10,7 +10,8 @@
 
   let animationsActive = true;
   let snapToGrid = true;
-  const GRID_SIZE = 20;
+  let snapGridSize = 20;
+  
   let itemIdCounter = 100;
   let selectedElement = null;
 
@@ -122,6 +123,17 @@
       }
     }
   }
+
+    function setSnapGridSize(val) {
+    const size = parseInt(val, 10);
+    if (!size || size <= 0) {
+      snapToGrid = false;
+    } else {
+      snapToGrid = true;
+      snapGridSize = size;
+    }
+  }
+  window.setSnapGridSize = setSnapGridSize;
 
   function toggleSnapGrid() {
     snapToGrid = !snapToGrid;
@@ -246,8 +258,8 @@
       let newY = startElemY + dy;
 
       if (snapToGrid) {
-        newX = Math.round(newX / GRID_SIZE) * GRID_SIZE;
-        newY = Math.round(newY / GRID_SIZE) * GRID_SIZE;
+        newX = Math.round(newX / snapGridSize) * snapGridSize;
+        newY = Math.round(newY / snapGridSize) * snapGridSize;
       }
 
       const rot = dragTarget.getAttribute('data-rot') || 0;
@@ -266,10 +278,10 @@
       let y2 = startLineY2 + dy;
 
       if (snapToGrid) {
-        x1 = Math.round(x1 / GRID_SIZE) * GRID_SIZE;
-        y1 = Math.round(y1 / GRID_SIZE) * GRID_SIZE;
-        x2 = Math.round(x2 / GRID_SIZE) * GRID_SIZE;
-        y2 = Math.round(y2 / GRID_SIZE) * GRID_SIZE;
+        x1 = Math.round(x1 / snapGridSize) * snapGridSize;
+        y1 = Math.round(y1 / snapGridSize) * snapGridSize;
+        x2 = Math.round(x2 / snapGridSize) * snapGridSize;
+        y2 = Math.round(y2 / snapGridSize) * snapGridSize;
       }
 
       // Detach connections if dragging the whole pipe body freely
@@ -283,8 +295,8 @@
       let targetY = (dragMode === 'pipe-handle-start' ? startLineY1 : startLineY2) + dy;
 
       if (snapToGrid) {
-        targetX = Math.round(targetX / GRID_SIZE) * GRID_SIZE;
-        targetY = Math.round(targetY / GRID_SIZE) * GRID_SIZE;
+        targetX = Math.round(targetX / snapGridSize) * snapGridSize;
+        targetY = Math.round(targetY / snapGridSize) * snapGridSize;
       }
 
       // Port Snapping Logic (Auto-snap pipe endpoint to Component Port within 25px)
@@ -315,7 +327,7 @@
     else if (dragMode === 'pipe-handle-mid') {
       let midX = currentMouseX;
       if (snapToGrid) {
-        midX = Math.round(midX / GRID_SIZE) * GRID_SIZE;
+        midX = Math.round(midX / snapGridSize) * snapGridSize;
       }
       dragTarget.setAttribute('data-mid-offset', midX);
       let x1 = parseFloat(dragTarget.getAttribute('data-x1'));
@@ -498,11 +510,7 @@
     newScale = Math.round(newScale * 100) / 100;
 
     selectedElement.setAttribute('data-scale', newScale);
-    const x = selectedElement.getAttribute('data-x');
-    const y = selectedElement.getAttribute('data-y');
-    const rot = selectedElement.getAttribute('data-rot') || 0;
-
-    selectedElement.setAttribute('transform', `translate(${x}, ${y}) rotate(${rot}) scale(${newScale})`);
+    _applyComponentTransform(selectedElement);
 
     // Counter-scale port dots so they always remain constant 4.5px radius & 1.5px stroke
     const ports = selectedElement.querySelectorAll('.port-dot');
@@ -588,14 +596,47 @@
     let rot = (parseInt(selectedElement.getAttribute('data-rot')) || 0) + 90;
     if (rot >= 360) rot = 0;
     selectedElement.setAttribute('data-rot', rot);
-    const x = selectedElement.getAttribute('data-x');
-    const y = selectedElement.getAttribute('data-y');
-    const scale = selectedElement.getAttribute('data-scale') || 1;
-    selectedElement.setAttribute('transform', `translate(${x}, ${y}) rotate(${rot}) scale(${scale})`);
-
-    // Update connected orthogonal pipes
+    _applyComponentTransform(selectedElement);
     updateConnectedPipes(selectedElement.id);
     markSchematicDirty();
+  }
+
+  function flipSelected(axis) {
+    if (!selectedElement || selectedElement.getAttribute('data-type') !== 'comp') {
+      return;
+    }
+    if (axis === 'x') {
+      const fx = selectedElement.getAttribute('data-flip-x') === '-1' ? '1' : '-1';
+      selectedElement.setAttribute('data-flip-x', fx);
+    } else {
+      const fy = selectedElement.getAttribute('data-flip-y') === '-1' ? '1' : '-1';
+      selectedElement.setAttribute('data-flip-y', fy);
+    }
+    _applyComponentTransform(selectedElement);
+    updateConnectedPipes(selectedElement.id);
+    markSchematicDirty();
+  }
+
+  function _applyComponentTransform(el) {
+    const x = parseFloat(el.getAttribute('data-x') || '0');
+    const y = parseFloat(el.getAttribute('data-y') || '0');
+    const scale = parseFloat(el.getAttribute('data-scale') || '1');
+    const rot = parseInt(el.getAttribute('data-rot') || '0', 10);
+    const fx = parseFloat(el.getAttribute('data-flip-x') || '1');
+    const fy = parseFloat(el.getAttribute('data-flip-y') || '1');
+    el.setAttribute('transform', `translate(${x}, ${y}) rotate(${rot}) scale(${scale * fx}, ${scale * fy})`);
+
+    // Keep component text labels upright, un-mirrored, and independent of component graphic scale
+    el.querySelectorAll('text').forEach(txt => {
+      const tx = parseFloat(txt.getAttribute('x') || '0');
+      const ty = parseFloat(txt.getAttribute('y') || '0');
+      if (fx === 1 && fy === 1 && rot === 0 && scale === 1) {
+        txt.removeAttribute('transform');
+      } else {
+        const invScale = scale !== 0 ? (1 / scale) : 1;
+        txt.setAttribute('transform', `translate(${tx}, ${ty}) scale(${fx * invScale}, ${fy * invScale}) rotate(${-rot}) translate(${-tx}, ${-ty})`);
+      }
+    });
   }
 
   function inspectSelectedComponent() {
@@ -861,6 +902,11 @@
   let isSchematicDirty = false;
 
   function markSchematicDirty() {
+    const saveBtn = document.getElementById('saveSchematicBtn');
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.classList.remove('opacity-40', 'cursor-not-allowed');
+    }
     isSchematicDirty = true;
     const badge = document.getElementById('unsavedChangesBadge');
     if (badge) badge.classList.remove('hidden');
@@ -920,6 +966,17 @@
   // Exports to global window
   window.initCadEngine = initCadEngine;
   window.toggleSnapGrid = toggleSnapGrid;
+  window.clearSchematicDirty = function() {
+    window.isSchematicDirty = false;
+    if (typeof isSchematicDirty !== 'undefined') isSchematicDirty = false;
+    const saveBtn = document.getElementById('saveSchematicBtn');
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.classList.add('opacity-40', 'cursor-not-allowed');
+    }
+  };
+  window.flipSelected = flipSelected;
+
   window.toggleAnimations = toggleAnimations;
   window.scaleSelected = scaleSelected;
   window.scaleSelectedText = scaleSelectedText;
